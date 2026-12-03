@@ -6,7 +6,7 @@ use dprint_plugin_toml::*;
 #[test]
 fn should_handle_windows_newlines() {
   let config = ConfigurationBuilder::new().build();
-  let file_text = format_text(&PathBuf::from("file.toml"), "# 1\r\n# 2\r\n", &config).unwrap();
+  let file_text = format_text(&PathBuf::from("file.toml"), "# 1\r\n# 2\r\n", &config, &ArenaPool::new()).unwrap();
 
   assert_eq!(file_text.unwrap(), "# 1\n# 2\n");
 }
@@ -19,12 +19,14 @@ fn should_handle_windows_newlines() {
 fn should_reject_deeply_nested_collections() {
   let config = ConfigurationBuilder::new().build();
   for text in [format!("a = {}", "[".repeat(200)), format!("a = {}", "{ b = ".repeat(200))] {
-    let error = format_text(&PathBuf::from("file.toml"), &text, &config).unwrap_err().to_string();
+    let error = format_text(&PathBuf::from("file.toml"), &text, &config, &ArenaPool::new())
+      .unwrap_err()
+      .to_string();
     assert!(error.contains("nested too deeply"), "got {error}");
   }
   // a depth a real document might plausibly reach is still accepted
   let nested = format!("a = {}{}", "[".repeat(16), "]".repeat(16));
-  assert!(format_text(&PathBuf::from("file.toml"), &nested, &config).is_ok());
+  assert!(format_text(&PathBuf::from("file.toml"), &nested, &config, &ArenaPool::new()).is_ok());
 }
 
 /// A comment may legitimately end in whitespace that isn't a space or a tab, and `trim_end` would
@@ -32,7 +34,7 @@ fn should_reject_deeply_nested_collections() {
 #[test]
 fn should_keep_unicode_whitespace_in_a_comment() {
   let config = ConfigurationBuilder::new().build();
-  let text = format_text(&PathBuf::from("file.toml"), "a = 1 # hi\u{a0}\n", &config).unwrap();
+  let text = format_text(&PathBuf::from("file.toml"), "a = 1 # hi\u{a0}\n", &config, &ArenaPool::new()).unwrap();
   assert_eq!(text, None, "the comment should have been left exactly as written");
 }
 
@@ -59,7 +61,9 @@ fn should_report_parse_errors() {
     ("[a] x\n", "expected a newline"),
   ];
   for (input, expected) in cases {
-    let error = format_text(&PathBuf::from("file.toml"), input, &config).unwrap_err().to_string();
+    let error = format_text(&PathBuf::from("file.toml"), input, &config, &ArenaPool::new())
+      .unwrap_err()
+      .to_string();
     assert!(
       error.contains(expected),
       "for {input:?}\n  expected message containing {expected:?}\n  got {error}"

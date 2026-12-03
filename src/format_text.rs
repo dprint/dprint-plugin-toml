@@ -13,17 +13,14 @@ use dprint_core::formatting::ArenaPool;
 use dprint_core::formatting::PrintOptions;
 use std::path::Path;
 
-pub fn format_text(file_path: &Path, text: &str, config: &Configuration) -> Result<Option<String>, FormatError> {
-  format_text_with_arena_pool(file_path, text, config, None)
-}
-
-/// Formats a file, creating the arena for formatting from the pool when given one.
-pub(crate) fn format_text_with_arena_pool(
-  file_path: &Path,
-  text: &str,
-  config: &Configuration,
-  arena_pool: Option<&ArenaPool>,
-) -> Result<Option<String>, FormatError> {
+/// Formats a file.
+///
+/// Returns the formatted text, or `None` when it's the same as what was given.
+///
+/// The arena the file is formatted in is taken from `arena_pool`, which keeps its memory for the
+/// next format. Reuse the same pool between files, since that's faster than allocating the memory
+/// again each time.
+pub fn format_text(file_path: &Path, text: &str, config: &Configuration, arena_pool: &ArenaPool) -> Result<Option<String>, FormatError> {
   let result = format_text_inner(file_path, text, config, arena_pool)?;
   if result == text {
     Ok(None)
@@ -32,10 +29,10 @@ pub(crate) fn format_text_with_arena_pool(
   }
 }
 
-fn format_text_inner(file_path: &Path, text: &str, config: &Configuration, arena_pool: Option<&ArenaPool>) -> Result<String, FormatError> {
+fn format_text_inner(file_path: &Path, text: &str, config: &Configuration, arena_pool: &ArenaPool) -> Result<String, FormatError> {
   let text = strip_bom(text);
   // the parsed file is allocated in the same arena as the print items
-  let arena = create_arena(arena_pool);
+  let arena = arena_pool.create_arena();
   let root = parse_and_process_node(&arena, file_path, text, config)?;
 
   Ok(print(&arena, root, text, config))
@@ -49,7 +46,8 @@ pub(crate) fn print<'a>(arena: &'a Arena, root: &'a Root<'a>, text: &str, config
 
 #[cfg(feature = "tracing")]
 pub fn trace_file(file_path: &Path, text: &str, config: &Configuration) -> dprint_core::formatting::TracingResult {
-  let arena = Arena::new();
+  let arena_pool = ArenaPool::new();
+  let arena = arena_pool.create_arena();
   let root = parse_and_process_node(&arena, file_path, text, config).unwrap();
   dprint_core::formatting::trace_printing(generate(&arena, root, config), config_to_print_options(text, config))
 }
@@ -111,20 +109,14 @@ fn highlight_range(err: &parser::SyntaxError, text: &str) -> (usize, usize) {
   }
 }
 
-/// Creates the arena from the pool when given one.
-pub(crate) fn create_arena(arena_pool: Option<&ArenaPool>) -> Arena {
-  match arena_pool {
-    Some(arena_pool) => arena_pool.create_arena(),
-    None => Arena::new(),
-  }
-}
-
 fn config_to_print_options(text: &str, config: &Configuration) -> PrintOptions {
   PrintOptions {
     indent_width: config.indent_width,
     max_width: config.line_width,
     use_tabs: config.use_tabs,
     new_line_text: resolve_new_line_kind(text, config.new_line_kind),
+    // the formatted text is usually about as long as the file text
+    output_capacity: text.len() + text.len() / 16,
   }
 }
 
@@ -133,7 +125,13 @@ mod test {
   #[test]
   fn strips_bom() {
     let config = crate::configuration::ConfigurationBuilder::new().build();
-    let file_text = crate::format_text::format_text(&std::path::PathBuf::from("file.toml"), "\u{FEFF}# 1\n# 2\n", &config).unwrap();
+    let file_text = crate::format_text::format_text(
+      &std::path::PathBuf::from("file.toml"),
+      "\u{FEFF}# 1\n# 2\n",
+      &config,
+      &dprint_core::formatting::ArenaPool::new(),
+    )
+    .unwrap();
 
     assert_eq!(file_text.unwrap(), "# 1\n# 2\n");
   }

@@ -11,8 +11,7 @@ use super::configuration::Configuration;
 use crate::ast::Root;
 use crate::ast::RootItem;
 use crate::error::FormatError;
-use crate::format_text::create_arena;
-use crate::format_text::format_text_with_arena_pool;
+use crate::format_text::format_text;
 use crate::format_text::parse;
 use crate::format_text::print;
 use crate::format_text::process_node;
@@ -36,18 +35,16 @@ use crate::sorting::section_end;
 /// tables they are in are formatted instead, and failing that the whole file. A range that touches
 /// both the first and last of the file's entries, table headers and comments formats the whole
 /// file and one that only touches blank lines formats nothing.
-pub fn format_text_range(file_path: &Path, text: &str, range: Range<usize>, config: &Configuration) -> Result<Option<String>, FormatError> {
-  format_text_range_with_arena_pool(file_path, text, range, config, None)
-}
-
-/// Formats only the part of the text within the provided byte range, creating the arenas for
-/// formatting from the pool when given one.
-pub(crate) fn format_text_range_with_arena_pool(
+///
+/// The arenas the text is formatted in are taken from `arena_pool`, which keeps their memory for the
+/// next format. Reuse the same pool between files, since that's faster than allocating the memory
+/// again each time.
+pub fn format_text_range(
   file_path: &Path,
   text: &str,
   range: Range<usize>,
   config: &Configuration,
-  arena_pool: Option<&ArenaPool>,
+  arena_pool: &ArenaPool,
 ) -> Result<Option<String>, FormatError> {
   let body = strip_bom(text);
   let bom_len = text.len() - body.len();
@@ -55,10 +52,10 @@ pub(crate) fn format_text_range_with_arena_pool(
   let range = range.start.saturating_sub(bom_len).min(end)..end;
   // also what formats a file that only has blank lines, which has nothing to touch
   if range.start == 0 && range.end == body.len() {
-    return format_text_with_arena_pool(file_path, text, config, arena_pool);
+    return format_text(file_path, text, config, arena_pool);
   }
 
-  let arena = create_arena(arena_pool);
+  let arena = arena_pool.create_arena();
   let root = parse(&arena, body)?;
   let starts = item_starts(root);
   let Some(touched) = find_touched(body, &starts, &range) else {
@@ -67,7 +64,7 @@ pub(crate) fn format_text_range_with_arena_pool(
   // the blank lines at the start of the file and the newline at its end belong to no item, so
   // they are only formatted along with all of it
   if touched == (0..=starts.len() - 1) {
-    return format_text_with_arena_pool(file_path, text, config, arena_pool);
+    return format_text(file_path, text, config, arena_pool);
   }
 
   process_node(file_path, root, config, true);
@@ -107,7 +104,7 @@ pub(crate) fn format_text_range_with_arena_pool(
       return Ok(if result == text { None } else { Some(result) });
     }
   }
-  format_text_with_arena_pool(file_path, text, config, arena_pool)
+  format_text(file_path, text, config, arena_pool)
 }
 
 /// The file once formatted along with where each of its items starts.
@@ -117,15 +114,15 @@ struct Formatted {
 }
 
 impl Formatted {
-  fn new(text: String, arena_pool: Option<&ArenaPool>) -> Result<Self, FormatError> {
-    let arena = create_arena(arena_pool);
+  fn new(text: String, arena_pool: &ArenaPool) -> Result<Self, FormatError> {
+    let arena = arena_pool.create_arena();
     let starts = item_starts(parse(&arena, &text)?);
     Ok(Formatted { text, starts })
   }
 }
 
-fn format_body(file_path: &Path, body: &str, config: &Configuration, reorder_entries: bool, arena_pool: Option<&ArenaPool>) -> Result<String, FormatError> {
-  let arena = create_arena(arena_pool);
+fn format_body(file_path: &Path, body: &str, config: &Configuration, reorder_entries: bool, arena_pool: &ArenaPool) -> Result<String, FormatError> {
+  let arena = arena_pool.create_arena();
   let root = parse(&arena, body)?;
   process_node(file_path, root, config, reorder_entries);
   Ok(print(&arena, root, body, config))
@@ -254,7 +251,7 @@ mod test {
     let config = ConfigurationBuilder::new().build();
     let text = "a   =   1\nb   =   2   \nc   =   3\n";
     let cursor = text.find("   \n").unwrap() + 3;
-    let output = format_text_range(Path::new("file.toml"), text, cursor..cursor, &config).unwrap();
+    let output = format_text_range(Path::new("file.toml"), text, cursor..cursor, &config, &ArenaPool::new()).unwrap();
     assert_eq!(output.as_deref(), Some("a   =   1\nb = 2\nc   =   3\n"));
   }
 
@@ -262,7 +259,7 @@ mod test {
   fn formats_range_that_includes_bom() {
     let config = ConfigurationBuilder::new().build();
     let text = "\u{FEFF}a   =   1\nb   =   2\n";
-    let output = format_text_range(Path::new("file.toml"), text, 0..4, &config).unwrap();
+    let output = format_text_range(Path::new("file.toml"), text, 0..4, &config, &ArenaPool::new()).unwrap();
     assert_eq!(output.as_deref(), Some("\u{FEFF}a = 1\nb   =   2\n"));
   }
 
@@ -277,37 +274,37 @@ mod test {
   fn does_not_format_at_end_of_file() {
     let config = ConfigurationBuilder::new().build();
     let text = "a   =   1\nb   =   2\n";
-    let output = format_text_range(Path::new("file.toml"), text, text.len()..text.len(), &config).unwrap();
+    let output = format_text_range(Path::new("file.toml"), text, text.len()..text.len(), &config, &ArenaPool::new()).unwrap();
     assert_eq!(output, None);
   }
 
   #[test]
   fn does_not_format_when_already_formatted() {
     let config = ConfigurationBuilder::new().build();
-    let output = format_text_range(Path::new("file.toml"), "a   =   1\nb = 2\nc   =   3\n", 10..11, &config).unwrap();
+    let output = format_text_range(Path::new("file.toml"), "a   =   1\nb = 2\nc   =   3\n", 10..11, &config, &ArenaPool::new()).unwrap();
     assert_eq!(output, None);
   }
 
   #[test]
   fn formats_file_with_only_blank_lines_when_range_is_all_of_it() {
     let config = ConfigurationBuilder::new().build();
-    let output = format_text_range(Path::new("file.toml"), "\n\n\n", 0..3, &config).unwrap();
-    assert_eq!(output, format_text(Path::new("file.toml"), "\n\n\n", &config).unwrap());
-    let output = format_text_range(Path::new("file.toml"), "\n\n\n", 1..2, &config).unwrap();
+    let output = format_text_range(Path::new("file.toml"), "\n\n\n", 0..3, &config, &ArenaPool::new()).unwrap();
+    assert_eq!(output, format_text(Path::new("file.toml"), "\n\n\n", &config, &ArenaPool::new()).unwrap());
+    let output = format_text_range(Path::new("file.toml"), "\n\n\n", 1..2, &config, &ArenaPool::new()).unwrap();
     assert_eq!(output, None);
   }
 
   #[test]
   fn errors_for_syntax_error_outside_range() {
     let config = ConfigurationBuilder::new().build();
-    let result = format_text_range(Path::new("file.toml"), "a   =   1\nb = \n", 0..1, &config);
+    let result = format_text_range(Path::new("file.toml"), "a   =   1\nb = \n", 0..1, &config, &ArenaPool::new());
     assert!(result.unwrap_err().to_string().contains("expected a value"));
   }
 
   #[test]
   fn formats_whole_file_when_touching_first_and_last_items() {
     let config = ConfigurationBuilder::new().build();
-    let output = format_text_range(Path::new("file.toml"), "\n\na   =   1\nb   =   2", 3..14, &config).unwrap();
+    let output = format_text_range(Path::new("file.toml"), "\n\na   =   1\nb   =   2", 3..14, &config, &ArenaPool::new()).unwrap();
     assert_eq!(output.as_deref(), Some("a = 1\nb = 2\n"));
   }
 
@@ -315,14 +312,16 @@ mod test {
   fn clamps_range_past_end_of_file() {
     let config = ConfigurationBuilder::new().build();
     let text = "a   =   1\nb   =   2\n\n";
-    let output = format_text_range(Path::new("file.toml"), text, 12..500, &config).unwrap();
+    let output = format_text_range(Path::new("file.toml"), text, 12..500, &config, &ArenaPool::new()).unwrap();
     assert_eq!(output.as_deref(), Some("a   =   1\nb = 2\n\n"));
-    let output = format_text_range(Path::new("file.toml"), text, 400..500, &config).unwrap();
+    let output = format_text_range(Path::new("file.toml"), text, 400..500, &config, &ArenaPool::new()).unwrap();
     assert_eq!(output, None);
   }
 
   fn format_b(config: &Configuration, text: &str) -> String {
     let start = text.find('b').unwrap();
-    format_text_range(Path::new("file.toml"), text, start..start + 1, config).unwrap().unwrap()
+    format_text_range(Path::new("file.toml"), text, start..start + 1, config, &ArenaPool::new())
+      .unwrap()
+      .unwrap()
   }
 }
