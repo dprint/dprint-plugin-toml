@@ -12,6 +12,7 @@ use crate::ast::Root;
 use crate::ast::RootItem;
 use crate::error::FormatError;
 use crate::format_text::format_text;
+use crate::format_text::is_same_text;
 use crate::format_text::parse;
 use crate::format_text::print;
 use crate::format_text::process_node;
@@ -101,7 +102,7 @@ pub fn format_text_range(
     );
     if format_body(file_path, &spliced, config, reorder_entries, arena_pool)? == formatted.text {
       let result = format!("{}{}", &text[..bom_len], spliced);
-      return Ok(if result == text { None } else { Some(result) });
+      return Ok(if is_same_text(&result, text) { None } else { Some(result) });
     }
   }
   format_text(file_path, text, config, arena_pool)
