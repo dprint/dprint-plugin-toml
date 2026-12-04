@@ -12,12 +12,12 @@ use crate::ast::Root;
 use crate::ast::RootItem;
 use crate::error::FormatError;
 use crate::format_text::format_text;
-use crate::format_text::is_same_text;
 use crate::format_text::parse;
 use crate::format_text::print;
 use crate::format_text::process_node;
 use crate::format_text::strip_bom;
 use crate::sorting::section_end;
+use dprint_core::plugins::is_same_text;
 
 /// Formats only the part of the text within the provided byte range.
 ///
