@@ -202,6 +202,10 @@ impl<'a> Sortable<'a> for Entry<'a> {
 /// Sorts values that hold their own leading comments, such as the values of an array or the
 /// entries of an inline table.
 pub fn sort_with_comments<'a, T: Sortable<'a>>(values: &mut BumpVec<'a, T>, cmp: impl Fn(&T, &T) -> Ordering) {
+  // sorting values that are already in order leaves them and their comments as they are
+  if values.iter().is_sorted_by(|left, right| cmp(left, right) != Ordering::Greater) {
+    return;
+  }
   let bump = values.bump();
   let units = values.drain(..).map(|mut value| Unit {
     leading_blank: value
@@ -246,6 +250,15 @@ struct Unit<'a, T> {
 
 /// Sorts the entries of `items[start..end]`, keeping each entry's own comments with it.
 pub fn sort_root_entries<'a>(items: &mut BumpVec<'a, RootItem<'a>>, start: usize, end: usize, cmp: &impl Fn(&Entry, &Entry) -> Ordering) {
+  // Sorting entries that are already in order leaves the section as it is, which is the usual case
+  // since most files were formatted before, so that's checked before taking the section apart.
+  let entries = items[start..end].iter().filter_map(|item| match item {
+    RootItem::Entry(entry) => Some(entry),
+    _ => None,
+  });
+  if entries.is_sorted_by(|left, right| cmp(left, right) != Ordering::Greater) {
+    return;
+  }
   let bump = items.bump();
   // Split the section into one unit per entry, each carrying the comments written above it. Any
   // comments after the final entry belong to no entry and stay where they are.
