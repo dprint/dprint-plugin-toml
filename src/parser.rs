@@ -41,12 +41,12 @@ pub fn parse<'a>(arena: &'a Bump, text: &'a str) -> Result<&'a mut Root<'a>, Syn
 }
 
 /// Characters that end a bare value or key token.
-fn is_value_terminator(c: char) -> bool {
-  matches!(c, ' ' | '\t' | '\r' | '\n' | ',' | ']' | '}' | '#' | '=')
+fn is_value_terminator(c: u8) -> bool {
+  matches!(c, b' ' | b'\t' | b'\r' | b'\n' | b',' | b']' | b'}' | b'#' | b'=')
 }
 
-fn is_bare_key_char(c: char) -> bool {
-  c.is_ascii_alphanumeric() || c == '_' || c == '-'
+fn is_bare_key_char(c: u8) -> bool {
+  c.is_ascii_alphanumeric() || c == b'_' || c == b'-'
 }
 
 /// How deeply arrays and inline tables may be nested within one another.
@@ -66,6 +66,10 @@ struct Parser<'a> {
   depth: usize,
 }
 
+// The text is scanned a byte at a time rather than a character at a time, which saves decoding
+// UTF-8. Everything the parser stops at is ASCII and no byte of a multi-byte character is, so the
+// position is only ever left within a character while skipping over it, never where the text is
+// sliced or an error is raised.
 impl<'a> Parser<'a> {
   // ---- scanning primitives ----
 
@@ -77,22 +81,29 @@ impl<'a> Parser<'a> {
     self.pos >= self.text.len()
   }
 
-  fn peek(&self) -> Option<char> {
-    self.rest().chars().next()
+  fn peek(&self) -> Option<u8> {
+    self.text.as_bytes().get(self.pos).copied()
   }
 
   fn starts_with(&self, s: &str) -> bool {
-    self.rest().starts_with(s)
+    self.text.as_bytes()[self.pos..].starts_with(s.as_bytes())
   }
 
-  fn bump(&mut self) -> Option<char> {
+  /// Moves past the next byte, which may be the first of a multi-byte character.
+  fn bump(&mut self) -> Option<u8> {
     let c = self.peek()?;
-    self.pos += c.len_utf8();
+    self.pos += 1;
     Some(c)
   }
 
+  /// Moves past the bytes the predicate holds for.
+  fn skip_while(&mut self, predicate: impl Fn(u8) -> bool) {
+    let bytes = &self.text.as_bytes()[self.pos..];
+    self.pos += bytes.iter().position(|&c| !predicate(c)).unwrap_or(bytes.len());
+  }
+
   fn skip_spaces(&mut self) {
-    while matches!(self.peek(), Some(' ') | Some('\t')) {
+    while matches!(self.peek(), Some(b' ') | Some(b'\t')) {
       self.pos += 1;
     }
   }
@@ -115,7 +126,7 @@ impl<'a> Parser<'a> {
   }
 
   fn error_here<T>(&self, message: impl Into<String>) -> Result<T, SyntaxError> {
-    let end = match self.peek() {
+    let end = match self.rest().chars().next() {
       Some(c) => self.pos + c.len_utf8(),
       None => self.pos,
     };
@@ -127,12 +138,7 @@ impl<'a> Parser<'a> {
   /// Parses a comment, which runs to the end of the line. The terminating newline is left alone.
   fn parse_comment(&mut self, blank_line_before: bool, indent_in_source: usize) -> Comment<'a> {
     let start = self.pos;
-    while let Some(c) = self.peek() {
-      if c == '\n' || c == '\r' {
-        break;
-      }
-      self.bump();
-    }
+    self.skip_while(|c| c != b'\n' && c != b'\r');
     Comment {
       // trailing spaces and tabs on a comment line are insignificant, but `trim_end` would also
       // take Unicode whitespace such as a no-break space, which is legitimate comment content
@@ -146,7 +152,7 @@ impl<'a> Parser<'a> {
   /// Consumes spaces and, if a comment follows on the same line, parses it.
   fn parse_trailing_comment(&mut self) -> Option<Comment<'a>> {
     self.skip_spaces();
-    if self.peek() == Some('#') {
+    if self.peek() == Some(b'#') {
       Some(self.parse_comment(false, 0))
     } else {
       None
@@ -171,7 +177,7 @@ impl<'a> Parser<'a> {
         newlines += 1;
         continue;
       }
-      if self.peek() == Some('\r') {
+      if self.peek() == Some(b'\r') {
         return self.error_here("expected a line feed after the carriage return");
       }
 
@@ -180,11 +186,11 @@ impl<'a> Parser<'a> {
       newlines = 0;
 
       match self.peek() {
-        Some('#') => {
+        Some(b'#') => {
           items.push(RootItem::Comment(self.parse_comment(blank_line_before, indent_in_source)));
           continue;
         }
-        Some('[') => items.push(RootItem::TableHeader(self.parse_table_header(blank_line_before, indent_in_source)?)),
+        Some(b'[') => items.push(RootItem::TableHeader(self.parse_table_header(blank_line_before, indent_in_source)?)),
         _ => {
           let mut entry = self.parse_entry(blank_line_before, BumpVec::new_in(self.arena), indent_in_source)?;
           entry.trailing_comment = self.parse_trailing_comment();
@@ -193,7 +199,7 @@ impl<'a> Parser<'a> {
       }
 
       // an item and its trailing comment have to be the last thing on their line
-      if !self.is_eof() && !matches!(self.peek(), Some('\n') | Some('\r')) {
+      if !self.is_eof() && !matches!(self.peek(), Some(b'\n') | Some(b'\r')) {
         return self.error_here("expected a newline");
       }
     }
@@ -203,7 +209,7 @@ impl<'a> Parser<'a> {
   fn parse_table_header(&mut self, blank_line_before: bool, indent_in_source: usize) -> Result<TableHeader<'a>, SyntaxError> {
     let start = self.pos;
     self.bump(); // '['
-    let is_array_of_tables = self.peek() == Some('[');
+    let is_array_of_tables = self.peek() == Some(b'[');
     if is_array_of_tables {
       self.bump();
     }
@@ -232,7 +238,7 @@ impl<'a> Parser<'a> {
     let start = self.pos;
     let key = self.parse_key()?;
     self.skip_spaces();
-    if self.peek() != Some('=') {
+    if self.peek() != Some(b'=') {
       return self.error_here("expected '=' after the key");
     }
     self.bump();
@@ -259,7 +265,7 @@ impl<'a> Parser<'a> {
     let mut rest = BumpVec::new_in(self.arena);
     loop {
       self.skip_spaces();
-      if self.peek() != Some('.') {
+      if self.peek() != Some(b'.') {
         break;
       }
       self.bump();
@@ -278,13 +284,9 @@ impl<'a> Parser<'a> {
       return self.error_here("a key cannot be a multi-line string");
     }
     match self.peek() {
-      Some('"') => self.scan_basic_string()?,
-      Some('\'') => self.scan_literal_string()?,
-      Some(c) if is_bare_key_char(c) => {
-        while matches!(self.peek(), Some(c) if is_bare_key_char(c)) {
-          self.bump();
-        }
-      }
+      Some(b'"') => self.scan_basic_string()?,
+      Some(b'\'') => self.scan_literal_string()?,
+      Some(c) if is_bare_key_char(c) => self.skip_while(is_bare_key_char),
       _ => return self.error_here("expected a key"),
     }
     Ok(KeyPart {
@@ -308,19 +310,19 @@ impl<'a> Parser<'a> {
   fn parse_value(&mut self) -> Result<Value<'a>, SyntaxError> {
     let start = self.pos;
     match self.peek() {
-      Some('[') => {
+      Some(b'[') => {
         let array = self.parse_nested(Self::parse_array)?;
         Ok(Value { kind: ValueKind::Array(array) })
       }
-      Some('{') => {
+      Some(b'{') => {
         let table = self.parse_nested(Self::parse_inline_table)?;
         Ok(Value {
           kind: ValueKind::InlineTable(table),
         })
       }
-      Some('"') | Some('\'') => {
+      Some(b'"') | Some(b'\'') => {
         let is_multi_line = self.starts_with("\"\"\"") || self.starts_with("'''");
-        if self.peek() == Some('"') {
+        if self.peek() == Some(b'"') {
           self.scan_basic_string()?;
         } else {
           self.scan_literal_string()?;
@@ -347,28 +349,18 @@ impl<'a> Parser<'a> {
   /// Scans an unquoted value: a number, boolean or date-time.
   fn scan_bare_value(&mut self) -> Result<(), SyntaxError> {
     let start = self.pos;
-    while let Some(c) = self.peek() {
-      if is_value_terminator(c) {
-        break;
-      }
-      self.bump();
-    }
+    self.skip_while(|c| !is_value_terminator(c));
     if self.pos == start {
       return self.error_here("expected a value");
     }
 
     // A date-time may be written with a space between its date and time parts, which would
     // otherwise have ended the token: `1979-05-27 07:32:00Z`.
-    if is_date(&self.text[start..self.pos]) && self.peek() == Some(' ') {
+    if is_date(&self.text[start..self.pos]) && self.peek() == Some(b' ') {
       let after_space = &self.rest()[1..];
       if starts_with_time(after_space) {
         self.bump(); // the space
-        while let Some(c) = self.peek() {
-          if is_value_terminator(c) {
-            break;
-          }
-          self.bump();
-        }
+        self.skip_while(|c| !is_value_terminator(c));
       }
     }
 
@@ -385,29 +377,27 @@ impl<'a> Parser<'a> {
     let start = self.pos;
     if self.starts_with("\"\"\"") {
       self.pos += 3;
-      return self.scan_multi_line_string(start, '"', true);
+      return self.scan_multi_line_string(start, b'"', true);
     }
     self.bump(); // opening quote
     loop {
       match self.peek() {
-        None | Some('\n') | Some('\r') => return self.error("unterminated string", Span::new(start, self.pos)),
-        Some('\\') => {
+        None | Some(b'\n') | Some(b'\r') => return self.error("unterminated string", Span::new(start, self.pos)),
+        Some(b'\\') => {
           self.bump();
           // Whatever follows an escape is part of the string, including a quote. A newline is not:
           // the line-ending backslash belongs to multi-line strings only, and letting one through
           // would put a newline inside a value the formatter prints on a single line.
           match self.bump() {
-            Some('\n') | Some('\r') | None => return self.error("unterminated string", Span::new(start, self.pos)),
+            Some(b'\n') | Some(b'\r') | None => return self.error("unterminated string", Span::new(start, self.pos)),
             Some(_) => {}
           }
         }
-        Some('"') => {
+        Some(b'"') => {
           self.bump();
           return Ok(());
         }
-        _ => {
-          self.bump();
-        }
+        _ => self.skip_while(|c| !matches!(c, b'\n' | b'\r' | b'\\' | b'"')),
       }
     }
   }
@@ -417,20 +407,18 @@ impl<'a> Parser<'a> {
     let start = self.pos;
     if self.starts_with("'''") {
       self.pos += 3;
-      return self.scan_multi_line_string(start, '\'', false);
+      return self.scan_multi_line_string(start, b'\'', false);
     }
     self.bump(); // opening quote
     loop {
       match self.peek() {
         // a literal string has no escapes, so the first quote ends it
-        None | Some('\n') | Some('\r') => return self.error("unterminated string", Span::new(start, self.pos)),
-        Some('\'') => {
+        None | Some(b'\n') | Some(b'\r') => return self.error("unterminated string", Span::new(start, self.pos)),
+        Some(b'\'') => {
           self.bump();
           return Ok(());
         }
-        _ => {
-          self.bump();
-        }
+        _ => self.skip_while(|c| !matches!(c, b'\n' | b'\r' | b'\'')),
       }
     }
   }
@@ -441,11 +429,11 @@ impl<'a> Parser<'a> {
   /// string's contents, as in `""""quoted""""`. Since at most two quotes can appear in a row
   /// inside the string, any run of three or more both ends it and takes up to two of those quotes
   /// as content.
-  fn scan_multi_line_string(&mut self, start: usize, quote: char, has_escapes: bool) -> Result<(), SyntaxError> {
+  fn scan_multi_line_string(&mut self, start: usize, quote: u8, has_escapes: bool) -> Result<(), SyntaxError> {
     loop {
       match self.peek() {
         None => return self.error("unterminated multi-line string", Span::new(start, self.pos)),
-        Some('\\') if has_escapes => {
+        Some(b'\\') if has_escapes => {
           self.bump();
           if self.bump().is_none() {
             return self.error("unterminated multi-line string", Span::new(start, self.pos));
@@ -460,7 +448,7 @@ impl<'a> Parser<'a> {
           if run_len > 5 {
             // three close the string and at most two more can be content, so this can't terminate
             return self.error(
-              format!("too many {quote:?} in a row to end a multi-line string"),
+              format!("too many {:?} in a row to end a multi-line string", quote as char),
               Span::new(run_start, self.pos),
             );
           }
@@ -470,9 +458,7 @@ impl<'a> Parser<'a> {
             return Ok(());
           }
         }
-        _ => {
-          self.bump();
-        }
+        _ => self.skip_while(|c| c != quote && !(has_escapes && c == b'\\')),
       }
     }
   }
@@ -486,7 +472,7 @@ impl<'a> Parser<'a> {
     // Only what directly follows the bracket decides this, so a collection whose first item sits
     // on the opening line is not considered multi-line however its later items were laid out.
     let comment_after_open = self.parse_trailing_comment();
-    let multi_line_in_source = comment_after_open.is_some() || matches!(self.peek(), Some('\n') | Some('\r'));
+    let multi_line_in_source = comment_after_open.is_some() || matches!(self.peek(), Some(b'\n') | Some(b'\r'));
 
     let mut values: BumpVec<'a, ArrayValue<'a>> = BumpVec::new_in(self.arena);
     let mut pending_comments: BumpVec<'a, Comment<'a>> = BumpVec::new_in(self.arena);
@@ -497,7 +483,7 @@ impl<'a> Parser<'a> {
       self.skip_spaces();
       match self.peek() {
         None => return self.error("unterminated array", Span::new(start, self.pos)),
-        Some('\n') | Some('\r') => {
+        Some(b'\n') | Some(b'\r') => {
           // a lone carriage return isn't a newline, and leaving it would spin here forever
           if !self.try_skip_newline() {
             return self.error_here("expected a line feed after the carriage return");
@@ -505,14 +491,14 @@ impl<'a> Parser<'a> {
           newlines += 1;
           continue;
         }
-        Some('#') => {
+        Some(b'#') => {
           let has_preceding = !values.is_empty() || !pending_comments.is_empty() || comment_after_open.is_some();
           let comment = self.parse_comment(has_preceding && newlines >= 2, 0);
           pending_comments.push(comment);
           newlines = 0;
           continue;
         }
-        Some(',') if !separated => {
+        Some(b',') if !separated => {
           // A comma is allowed to trail onto a later line than the value it follows. The newlines
           // it sat behind belong to that value's line rather than to whatever comes next, so any
           // blank among them is deliberately dropped rather than moved onto the next value.
@@ -527,7 +513,7 @@ impl<'a> Parser<'a> {
           }
           continue;
         }
-        Some(']') => {
+        Some(b']') => {
           self.bump();
           break;
         }
@@ -545,7 +531,7 @@ impl<'a> Parser<'a> {
       // a comma may follow, and a comment may follow either the value or the comma
       let mut trailing_comment = self.parse_trailing_comment();
       self.skip_spaces();
-      separated = self.peek() == Some(',');
+      separated = self.peek() == Some(b',');
       if separated {
         self.bump();
         if trailing_comment.is_none() {
@@ -578,7 +564,7 @@ impl<'a> Parser<'a> {
     // Only what directly follows the bracket decides this, so a collection whose first item sits
     // on the opening line is not considered multi-line however its later items were laid out.
     let comment_after_open = self.parse_trailing_comment();
-    let multi_line_in_source = comment_after_open.is_some() || matches!(self.peek(), Some('\n') | Some('\r'));
+    let multi_line_in_source = comment_after_open.is_some() || matches!(self.peek(), Some(b'\n') | Some(b'\r'));
 
     let mut entries: BumpVec<'a, Entry<'a>> = BumpVec::new_in(self.arena);
     let mut pending_comments: BumpVec<'a, Comment<'a>> = BumpVec::new_in(self.arena);
@@ -589,7 +575,7 @@ impl<'a> Parser<'a> {
       self.skip_spaces();
       match self.peek() {
         None => return self.error("unterminated inline table", Span::new(start, self.pos)),
-        Some('\n') | Some('\r') => {
+        Some(b'\n') | Some(b'\r') => {
           // TOML 1.1 permits newlines within an inline table. A lone carriage return isn't one,
           // and leaving it would spin here forever.
           if !self.try_skip_newline() {
@@ -598,14 +584,14 @@ impl<'a> Parser<'a> {
           newlines += 1;
           continue;
         }
-        Some('#') => {
+        Some(b'#') => {
           let has_preceding = !entries.is_empty() || !pending_comments.is_empty() || comment_after_open.is_some();
           let comment = self.parse_comment(has_preceding && newlines >= 2, 0);
           pending_comments.push(comment);
           newlines = 0;
           continue;
         }
-        Some(',') if !separated => {
+        Some(b',') if !separated => {
           self.bump();
           separated = true;
           newlines = 0;
@@ -617,7 +603,7 @@ impl<'a> Parser<'a> {
           }
           continue;
         }
-        Some('}') => {
+        Some(b'}') => {
           self.bump();
           break;
         }
@@ -636,7 +622,7 @@ impl<'a> Parser<'a> {
 
       let mut trailing_comment = self.parse_trailing_comment();
       self.skip_spaces();
-      separated = self.peek() == Some(',');
+      separated = self.peek() == Some(b',');
       if separated {
         self.bump();
         if trailing_comment.is_none() {
@@ -666,12 +652,12 @@ fn is_bare_value_shaped(text: &str) -> bool {
   if matches!(text, "true" | "false" | "inf" | "+inf" | "-inf" | "nan" | "+nan" | "-nan") {
     return true;
   }
-  let starts_ok = matches!(text.chars().next(), Some(c) if c.is_ascii_digit() || c == '+' || c == '-');
+  let starts_ok = matches!(text.as_bytes().first(), Some(c) if c.is_ascii_digit() || matches!(c, b'+' | b'-'));
   // the space is only ever reached through a date-time's date/time separator
   starts_ok
     && text
-      .chars()
-      .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '-' | '+' | ' '))
+      .bytes()
+      .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b':' | b'.' | b'-' | b'+' | b' '))
 }
 
 /// Whether the text is exactly a `YYYY-MM-DD` date.

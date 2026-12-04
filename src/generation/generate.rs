@@ -14,11 +14,10 @@ use crate::configuration::TrailingCommaKind;
 pub fn generate<'a>(arena: &'a Arena, root: &'a Root<'a>, config: &'a Configuration) -> PrintItems<'a> {
   let mut context = Context::new(arena, config);
   let mut items = gen_root(root, &mut context);
-  items.push_condition(if_true(
-    "endOfFileNewLine",
-    arena.alloc_resolver(|context| Some(context.writer_info.column_number > 0 || context.writer_info.line_number > 0)),
-    Signal::NewLine.into_print_items(arena),
-  ));
+  // every item writes something, so the file ends with a newline unless it's empty
+  if !root.items.is_empty() {
+    items.push_signal(Signal::NewLine);
+  }
   items
 }
 
@@ -35,7 +34,12 @@ fn gen_root<'a>(root: &'a Root<'a>, context: &mut Context<'a>) -> PrintItems<'a>
     }
     // the indent starts after the newline that precedes the item, so the writer sees an empty
     // blank line rather than one padded out with the indentation of what follows it
-    items.extend(ir_helpers::with_indent_times(gen_root_item(item, context), indents[i]));
+    let item_items = gen_root_item(item, context);
+    items.extend(if indents[i] == 0 {
+      item_items
+    } else {
+      ir_helpers::with_indent_times(item_items, indents[i])
+    });
     previous = Some(item);
   }
   items
@@ -143,7 +147,7 @@ fn allow_blank_line(previous: &RootItem, current: &RootItem) -> bool {
 
 fn gen_root_item<'a>(item: &'a RootItem<'a>, context: &mut Context<'a>) -> PrintItems<'a> {
   match item {
-    RootItem::Comment(comment) => gen_comment(comment, context),
+    RootItem::Comment(comment) => gen_comment_at_line_start(comment, context),
     RootItem::Entry(entry) => gen_entry(entry, context),
     RootItem::TableHeader(header) => gen_table_header(header, context),
   }
@@ -156,7 +160,7 @@ fn gen_table_header<'a>(header: &'a TableHeader<'a>, context: &mut Context<'a>) 
   items.extend(gen_key(context.arena, &header.key));
   items.push_sc(if header.is_array_of_tables { sc!("]]") } else { sc!("]") });
   if let Some(comment) = &header.trailing_comment {
-    items.extend(gen_comment(comment, context));
+    items.extend(gen_comment_after_text(comment, context));
   }
   items
 }
@@ -164,7 +168,7 @@ fn gen_table_header<'a>(header: &'a TableHeader<'a>, context: &mut Context<'a>) 
 fn gen_entry<'a>(entry: &'a Entry<'a>, context: &mut Context<'a>) -> PrintItems<'a> {
   let mut items = gen_entry_without_trailing_comment(entry, context);
   if let Some(comment) = &entry.trailing_comment {
-    items.extend(gen_comment(comment, context));
+    items.extend(gen_comment_after_text(comment, context));
   }
   items
 }
@@ -183,7 +187,7 @@ fn gen_key<'a>(arena: &'a Arena, key: &'a Key<'a>) -> PrintItems<'a> {
     if i > 0 {
       items.push_sc(sc!("."));
     }
-    items.extend(ir_helpers::gen_from_string(arena, part.text));
+    push_text(&mut items, part.text);
   }
   items
 }
@@ -193,7 +197,9 @@ fn gen_value<'a>(value: &'a Value<'a>, context: &mut Context<'a>) -> PrintItems<
   match &value.kind {
     ValueKind::Scalar(text) => {
       let text = requoted_string(context.arena, text, context.config.quote_style).unwrap_or(text);
-      ir_helpers::gen_from_string(context.arena, text)
+      let mut items = PrintItems::new(context.arena);
+      push_text(&mut items, text);
+      items
     }
     ValueKind::MultiLineString(text) => {
       let mut items = PrintItems::new(context.arena);
@@ -492,6 +498,8 @@ where
         let generated_comma = if i == count - 1 {
           match trailing_commas {
             TrailingCommaKind::Never => PrintItems::new(arena),
+            // the values are known to be on separate lines, so there's no need to check
+            TrailingCommaKind::OnlyMultiLine if force_use_new_lines => ",".into_print_items(arena),
             TrailingCommaKind::OnlyMultiLine => {
               let is_multi_line = is_multi_line_ref.create_resolver(arena);
               if_true("commaIfMultiLine", is_multi_line, ",".into_print_items(arena)).into_print_items(arena)
@@ -570,6 +578,24 @@ fn gen_comment<'a>(comment: &'a Comment<'a>, context: &mut Context<'a>) -> Print
   items
 }
 
+/// Generates a comment that's known to start its line, which [`gen_comment`] would write without
+/// a space before it, but without the condition that checks for that.
+fn gen_comment_at_line_start<'a>(comment: &'a Comment<'a>, context: &mut Context<'a>) -> PrintItems<'a> {
+  let mut items = gen_comment_text(comment, context);
+  items.push_signal(Signal::ExpectNewLine);
+  items
+}
+
+/// Generates a comment that's known to follow text on its line, which [`gen_comment`] would write
+/// with a space before it, but without the condition that checks for that.
+fn gen_comment_after_text<'a>(comment: &'a Comment<'a>, context: &mut Context<'a>) -> PrintItems<'a> {
+  let mut items = PrintItems::new(context.arena);
+  items.push_space();
+  items.extend(gen_comment_text(comment, context));
+  items.push_signal(Signal::ExpectNewLine);
+  items
+}
+
 fn gen_comment_text<'a>(comment: &'a Comment<'a>, context: &mut Context<'a>) -> PrintItems<'a> {
   if !context.config.comment_force_leading_space {
     return ir_helpers::gen_from_raw_string(context.arena, comment.text);
@@ -635,5 +661,14 @@ fn get_comment_text_info(text: &str) -> CommentTextInfo {
     has_exclamation_point,
     has_leading_whitespace,
     start_text_index,
+  }
+}
+
+/// Pushes text that's on a single line, which is pushed as is unless it holds a tab.
+fn push_text<'a>(items: &mut PrintItems<'a>, text: &'a str) {
+  if text.contains('\t') {
+    items.extend(ir_helpers::gen_from_string(items.arena(), text));
+  } else if !text.is_empty() {
+    items.push_str_runtime_width_computed(text);
   }
 }

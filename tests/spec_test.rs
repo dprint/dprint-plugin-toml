@@ -8,6 +8,8 @@ use dprint_plugin_toml::*;
 
 fn main() {
   let global_config = GlobalConfiguration::default();
+  // shared between the specs like the CLI shares one between the files it formats
+  let arena_pool = ArenaPool::new();
 
   run_specs(
     &PathBuf::from("./tests/specs"),
@@ -26,8 +28,8 @@ fn main() {
         ensure_no_diagnostics(&config_result.diagnostics);
 
         Ok(match range {
-          Some(range) => format_text_range(file_path, file_text, range, &config_result.config)?,
-          None => format_text(file_path, file_text, &config_result.config)?,
+          Some(range) => format_text_range(file_path, file_text, range, &config_result.config, &arena_pool)?,
+          None => format_text(file_path, file_text, &config_result.config, &arena_pool)?,
         })
       })
     },
