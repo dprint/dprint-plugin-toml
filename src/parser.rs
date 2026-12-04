@@ -312,12 +312,14 @@ impl<'a> Parser<'a> {
     match self.peek() {
       Some(b'[') => {
         let array = self.parse_nested(Self::parse_array)?;
-        Ok(Value { kind: ValueKind::Array(array) })
+        Ok(Value {
+          kind: ValueKind::Array(self.arena.alloc(array)),
+        })
       }
       Some(b'{') => {
         let table = self.parse_nested(Self::parse_inline_table)?;
         Ok(Value {
-          kind: ValueKind::InlineTable(table),
+          kind: ValueKind::InlineTable(self.arena.alloc(table)),
         })
       }
       Some(b'"') | Some(b'\'') => {
