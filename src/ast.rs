@@ -38,14 +38,14 @@ pub struct Comment<'a> {
 }
 
 /// A parsed TOML document.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Root<'a> {
   pub items: BumpVec<'a, RootItem<'a>>,
 }
 
 /// A top level item. Comments on their own line are items in their own right rather than trivia
 /// attached to the following item, which is what lets blank lines around them be preserved.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum RootItem<'a> {
   Comment(Comment<'a>),
   Entry(Entry<'a>),
@@ -91,7 +91,7 @@ pub struct TableHeader<'a> {
 }
 
 /// A key/value pair.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Entry<'a> {
   pub key: Key<'a>,
   pub value: Value<'a>,
@@ -200,7 +200,7 @@ pub struct LineContext {
 }
 
 /// A value.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Value<'a> {
   pub kind: ValueKind<'a>,
 }
@@ -262,18 +262,18 @@ impl Value<'_> {
   }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum ValueKind<'a> {
   /// A single-line value kept verbatim: a string, number, boolean or date-time.
   Scalar(&'a str),
   /// A multi-line basic or literal string, kept verbatim including its newlines.
   MultiLineString(&'a str),
-  Array(Array<'a>),
-  InlineTable(InlineTable<'a>),
+  Array(&'a mut Array<'a>),
+  InlineTable(&'a mut InlineTable<'a>),
 }
 
 /// An array (`[1, 2, 3]`).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Array<'a> {
   pub values: BumpVec<'a, ArrayValue<'a>>,
   /// A comment on the same line as the opening bracket (`[ # here`).
@@ -316,7 +316,7 @@ impl Array<'_> {
 }
 
 /// A value within an array, along with the comments attached to it.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ArrayValue<'a> {
   pub value: Value<'a>,
   /// Comments on the lines immediately above the value.
@@ -327,7 +327,7 @@ pub struct ArrayValue<'a> {
 }
 
 /// An inline table (`{ a = 1, b = 2 }`).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct InlineTable<'a> {
   pub entries: BumpVec<'a, Entry<'a>>,
   /// A comment on the same line as the opening brace.
