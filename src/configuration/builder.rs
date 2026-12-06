@@ -112,7 +112,8 @@ impl ConfigurationBuilder {
     self.insert("sortKeys", value.into())
   }
 
-  /// Whether to alphabetically sort the values of an array.
+  /// Whether to sort the values of an array: numbers by their value, ahead of everything else,
+  /// which sorts alphabetically.
   ///
   /// Default: `false`
   pub fn sort_arrays(&mut self, value: bool) -> &mut Self {

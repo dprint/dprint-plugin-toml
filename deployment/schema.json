@@ -182,7 +182,7 @@
       }]
     },
     "sortArrays": {
-      "description": "Whether to alphabetically sort the values of an array. Values separated by a blank line are sorted within their own run, unless the array is written on a single line, which leaves nowhere to keep those dividers. An array holding an array or inline table is left alone. A comment travels with the value written beneath it, unless a blank line sets it apart -- either above it or between it and the value -- which marks it as a heading for the run and keeps it at the top. Note that this changes the meaning of a document whose array order is significant.",
+      "description": "Whether to sort the values of an array. Numbers sort by their value, ahead of everything else, which sorts alphabetically. Values separated by a blank line are sorted within their own run, unless the array is written on a single line, which leaves nowhere to keep those dividers. An array holding an array or inline table is left alone. A comment travels with the value written beneath it, unless a blank line sets it apart -- either above it or between it and the value -- which marks it as a heading for the run and keeps it at the top. Note that this changes the meaning of a document whose array order is significant.",
       "type": "boolean",
       "default": false,
       "oneOf": [{
