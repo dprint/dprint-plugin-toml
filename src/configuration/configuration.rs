@@ -69,10 +69,16 @@ pub struct Configuration {
   pub sort_keys: bool,
   pub sort_arrays: bool,
   pub sort_inline_tables: bool,
+  #[serde(rename = "array.preferSingleLine")]
   pub array_prefer_single_line: bool,
+  #[serde(rename = "array.spaceSurroundingBrackets")]
   pub array_space_surrounding_brackets: bool,
+  #[serde(rename = "inlineTable.preferSingleLine")]
   pub inline_table_prefer_single_line: bool,
+  #[serde(rename = "inlineTable.spaceSurroundingBraces")]
   pub inline_table_space_surrounding_braces: bool,
+  #[serde(rename = "comment.forceLeadingSpace")]
   pub comment_force_leading_space: bool,
+  #[serde(rename = "cargo.applyConventions")]
   pub cargo_apply_conventions: bool,
 }
