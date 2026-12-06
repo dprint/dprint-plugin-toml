@@ -4,6 +4,7 @@
 // between blank lines is sorted on its own and runs never move past each other. Comments written
 // above something travel with it, except for the comments heading a run, which stay at its top.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use crate::ast::*;
@@ -54,7 +55,7 @@ fn sort_within_value(value: &mut Value, config: &Configuration, line: LineContex
         if single_line {
           forget_blank_lines(&mut array.values);
         }
-        sort_with_comments(&mut array.values, |left, right| value_sort_key(&left.value).cmp(&value_sort_key(&right.value)));
+        sort_with_comments(&mut array.values, |left, right| compare_values(&left.value, &right.value));
       }
     }
     ValueKind::InlineTable(table) => {
@@ -103,6 +104,97 @@ fn compare_keys(left: &Key, right: &Key) -> Ordering {
       (None, Some(_)) => return Ordering::Less,
       (None, None) => return Ordering::Equal,
     }
+  }
+}
+
+/// Orders two values of an array: numbers by what they're worth and ahead of everything else, which
+/// sorts by its text.
+///
+/// Comparing numbers as text would put `10` before `2`.
+fn compare_values(left: &Value, right: &Value) -> Ordering {
+  match (number_sort_key(left), number_sort_key(right)) {
+    // the text breaks ties between numbers written differently, like `1000` and `1_000`
+    (Some(left_number), Some(right_number)) => left_number.cmp(&right_number).then_with(|| value_sort_key(left).cmp(&value_sort_key(right))),
+    (Some(_), None) => Ordering::Less,
+    (None, Some(_)) => Ordering::Greater,
+    (None, None) => value_sort_key(left).cmp(&value_sort_key(right)),
+  }
+}
+
+/// The number a value is worth, or `None` for a value that isn't an integer or a float.
+fn number_sort_key(value: &Value) -> Option<NumberSortKey> {
+  let ValueKind::Scalar(text) = &value.kind else {
+    return None;
+  };
+  if text.starts_with(['"', '\'']) {
+    return None;
+  }
+  let mut buffer = [0; 64];
+  let text = without_separators(text, &mut buffer);
+  if let Some(integer) = parse_integer(&text) {
+    return Some(NumberSortKey {
+      value: integer as f64,
+      integer: Some(integer),
+    });
+  }
+  // date-times and booleans don't parse as floats
+  text.parse::<f64>().ok().map(|value| NumberSortKey { value, integer: None })
+}
+
+/// The text of a number without the `_` separators that Rust doesn't parse, which goes in `buffer`
+/// when it fits rather than allocating for every comparison of a sort.
+fn without_separators<'b>(text: &'b str, buffer: &'b mut [u8; 64]) -> Cow<'b, str> {
+  if !text.contains('_') {
+    return Cow::Borrowed(text);
+  }
+  let mut len = 0;
+  for byte in text.bytes().filter(|byte| *byte != b'_') {
+    let Some(slot) = buffer.get_mut(len) else {
+      return Cow::Owned(text.replace('_', ""));
+    };
+    *slot = byte;
+    len += 1;
+  }
+  let buffer: &'b [u8] = buffer;
+  // removing an ascii character can't split a multi-byte one
+  Cow::Borrowed(std::str::from_utf8(&buffer[..len]).unwrap())
+}
+
+fn parse_integer(text: &str) -> Option<i64> {
+  let radix_digits = [("0x", 16), ("0o", 8), ("0b", 2)]
+    .into_iter()
+    .find_map(|(prefix, radix)| text.strip_prefix(prefix).map(|digits| (digits, radix)));
+  match radix_digits {
+    // `from_str_radix` takes a sign, which TOML doesn't allow after the prefix
+    Some((digits, radix)) if !digits.starts_with(['+', '-']) => i64::from_str_radix(digits, radix).ok(),
+    Some(_) => None,
+    None => text.parse().ok(),
+  }
+}
+
+/// Where a number sorts: by its value, with an integer kept exact where a float can't hold it.
+struct NumberSortKey {
+  value: f64,
+  integer: Option<i64>,
+}
+
+impl PartialEq for NumberSortKey {
+  fn eq(&self, other: &Self) -> bool {
+    self.cmp(other) == Ordering::Equal
+  }
+}
+
+impl Eq for NumberSortKey {}
+
+impl PartialOrd for NumberSortKey {
+  fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+    Some(self.cmp(other))
+  }
+}
+
+impl Ord for NumberSortKey {
+  fn cmp(&self, other: &Self) -> Ordering {
+    self.value.total_cmp(&other.value).then_with(|| self.integer.cmp(&other.integer))
   }
 }
 

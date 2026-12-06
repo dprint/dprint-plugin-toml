@@ -68,3 +68,17 @@ b = { c = [
   "a",
   "b",
 ] }
+
+== should sort numbers by their value rather than their text ==
+a = [16, 2, 10, 1, -3, 1_000, 0x10, 9]
+b = [2.5, 10.0, 1e3, -inf, 2, nan, 0.5]
+
+[expect]
+a = [-3, 1, 2, 9, 10, 0x10, 16, 1_000]
+b = [-inf, 0.5, 2, 2.5, 10.0, 1e3, nan]
+
+== should sort numbers ahead of other values ==
+a = [true, 10, "b", 2, 1979-05-27, "1"]
+
+[expect]
+a = [2, 10, "1", 1979-05-27, "b", true]
