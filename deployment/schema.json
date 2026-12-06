@@ -281,7 +281,7 @@
       "default": true,
       "oneOf": [{
         "const": true,
-        "description": "Sorts the package section, the dependency sections, and the workspace members in the conventional order."
+        "description": "Puts `name` and `version` first and `description` last in `[package]` and `[workspace.package]` with the other keys sorted alphabetically between them, sorts the entries of every dependency table (`[dependencies]`, `[dev-dependencies]`, `[build-dependencies]`, their `[target.<platform>]` forms, and `[workspace.dependencies]`) alphabetically, and sorts the workspace members."
       }, {
         "const": false,
         "description": "Maintains the order of the entries."

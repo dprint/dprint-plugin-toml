@@ -32,7 +32,7 @@ fn section_of(header: &TableHeader) -> Section {
   let key = &header.key;
   if key.names("package") || key.names("workspace.package") {
     Section::Package
-  } else if key.names("dependencies") || key.names("dev-dependencies") || key.names("workspace.dependencies") {
+  } else if is_dependency_table(key) {
     Section::Dependencies
   } else if key.names("workspace") {
     Section::Workspace
@@ -71,6 +71,23 @@ pub fn apply_cargo_toml_conventions(root: &mut Root, reorder_entries: bool) {
       RootItem::Comment(_) => index += 1,
     }
   }
+}
+
+/// Whether the key names a table of dependencies: `[dependencies]`, `[dev-dependencies]`,
+/// `[build-dependencies]`, their platform specific forms under `[target.<platform>]`, or
+/// `[workspace.dependencies]`. Quoting is ignored, as `["dependencies"]` names `[dependencies]`.
+fn is_dependency_table(key: &Key) -> bool {
+  match (key.first.unquoted_text(), key.rest) {
+    (name, []) => is_dependency_kind(name),
+    ("workspace", [kind]) => kind.unquoted_text() == "dependencies",
+    // the platform is a segment of its own, such as `'cfg(windows)'` or `x86_64-pc-windows-msvc`
+    ("target", [_, kind]) => is_dependency_kind(kind.unquoted_text()),
+    _ => false,
+  }
+}
+
+fn is_dependency_kind(name: &str) -> bool {
+  matches!(name, "dependencies" | "dev-dependencies" | "build-dependencies")
 }
 
 /// The name an entry sorts under. Only the first segment of a dotted key is used, so that

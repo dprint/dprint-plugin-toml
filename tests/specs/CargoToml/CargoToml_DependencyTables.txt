@@ -1,0 +1,126 @@
+-- Cargo.toml --
+== should sort build dependencies ==
+[build-dependencies]
+cc = "1"
+bindgen = "0.69"
+
+[expect]
+[build-dependencies]
+bindgen = "0.69"
+cc = "1"
+
+== should sort workspace dependencies ==
+[workspace.dependencies]
+serde = "1"
+anyhow = "1"
+
+[expect]
+[workspace.dependencies]
+anyhow = "1"
+serde = "1"
+
+== should sort target specific dependency tables ==
+[target.'cfg(windows)'.dependencies]
+winapi = "0.3"
+windows-sys = "0.52"
+dunce = "1"
+
+[target."cfg(unix)".dev-dependencies]
+nix = "0.27"
+libc = "0.2"
+
+[target.x86_64-pc-windows-msvc.build-dependencies]
+winres = "0.1"
+cc = "1"
+
+[expect]
+[target.'cfg(windows)'.dependencies]
+dunce = "1"
+winapi = "0.3"
+windows-sys = "0.52"
+
+[target."cfg(unix)".dev-dependencies]
+libc = "0.2"
+nix = "0.27"
+
+[target.x86_64-pc-windows-msvc.build-dependencies]
+cc = "1"
+winres = "0.1"
+
+== should sort dependency tables with quoted segments ==
+["build-dependencies"]
+z = "1"
+a = "1"
+
+["target".'cfg(unix)'."dependencies"]
+z = "1"
+a = "1"
+
+[expect]
+["build-dependencies"]
+a = "1"
+z = "1"
+
+["target".'cfg(unix)'."dependencies"]
+a = "1"
+z = "1"
+
+== should not sort tables that only look like dependency tables ==
+[target]
+z = "1"
+a = "1"
+
+[target.'cfg(unix)']
+z = "1"
+a = "1"
+
+[target.'cfg(unix)'.features]
+z = "1"
+a = "1"
+
+[target.'cfg(unix)'.dependencies.serde]
+version = "1"
+features = ["derive"]
+
+[build-dependencies.cc]
+version = "1"
+features = ["parallel"]
+
+[workspace.dev-dependencies]
+z = "1"
+a = "1"
+
+[expect]
+[target]
+z = "1"
+a = "1"
+
+[target.'cfg(unix)']
+z = "1"
+a = "1"
+
+[target.'cfg(unix)'.features]
+z = "1"
+a = "1"
+
+[target.'cfg(unix)'.dependencies.serde]
+version = "1"
+features = ["derive"]
+
+[build-dependencies.cc]
+version = "1"
+features = ["parallel"]
+
+[workspace.dev-dependencies]
+z = "1"
+a = "1"
+
+== should not sort an array of tables named like a dependency table ==
+[[target.'cfg(unix)'.dependencies]]
+z = "1"
+a = "1"
+
+[expect]
+[[target.'cfg(unix)'.dependencies]]
+z = "1"
+a = "1"
