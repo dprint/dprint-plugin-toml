@@ -129,11 +129,8 @@ fn number_sort_key(value: &Value) -> Option<NumberSortKey> {
   if text.starts_with(['"', '\'']) {
     return None;
   }
-  let text = if text.contains('_') {
-    Cow::Owned(text.replace('_', ""))
-  } else {
-    Cow::Borrowed(*text)
-  };
+  let mut buffer = [0; 64];
+  let text = without_separators(text, &mut buffer);
   if let Some(integer) = parse_integer(&text) {
     return Some(NumberSortKey {
       value: integer as f64,
@@ -142,6 +139,25 @@ fn number_sort_key(value: &Value) -> Option<NumberSortKey> {
   }
   // date-times and booleans don't parse as floats
   text.parse::<f64>().ok().map(|value| NumberSortKey { value, integer: None })
+}
+
+/// The text of a number without the `_` separators that Rust doesn't parse, which goes in `buffer`
+/// when it fits rather than allocating for every comparison of a sort.
+fn without_separators<'b>(text: &'b str, buffer: &'b mut [u8; 64]) -> Cow<'b, str> {
+  if !text.contains('_') {
+    return Cow::Borrowed(text);
+  }
+  let mut len = 0;
+  for byte in text.bytes().filter(|byte| *byte != b'_') {
+    let Some(slot) = buffer.get_mut(len) else {
+      return Cow::Owned(text.replace('_', ""));
+    };
+    *slot = byte;
+    len += 1;
+  }
+  let buffer: &'b [u8] = buffer;
+  // removing an ascii character can't split a multi-byte one
+  Cow::Borrowed(std::str::from_utf8(&buffer[..len]).unwrap())
 }
 
 fn parse_integer(text: &str) -> Option<i64> {
