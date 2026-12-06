@@ -226,6 +226,17 @@ mod tests {
     assert_eq!(diagnostics.len(), 0);
   }
 
+  /// `dprint output-resolved-config` shows the serialized configuration, so each option should
+  /// serialize under the name it's configured with.
+  #[test]
+  fn serializes_with_config_keys() {
+    let config = ConfigurationBuilder::new().build();
+    let config_map: ConfigKeyMap = serde_json::from_value(serde_json::to_value(&config).unwrap()).unwrap();
+    assert!(config_map.contains_key("array.preferSingleLine"));
+    let diagnostics = resolve_config(config_map, &Default::default()).diagnostics;
+    assert_eq!(diagnostics.len(), 0, "{diagnostics:?}");
+  }
+
   #[test]
   fn handle_global_config() {
     let mut global_config = ConfigKeyMap::new();
