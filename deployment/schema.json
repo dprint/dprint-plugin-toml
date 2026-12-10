@@ -2,6 +2,20 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://plugins.dprint.dev/dprint/dprint-plugin-toml/0.0.0/schema.json",
   "type": "object",
+  "x-plugin": {
+    "displayName": "toml",
+    "description": "TOML code formatter.",
+    "keywords": [
+      "toml",
+      "cargo"
+    ],
+    "configKey": "toml",
+    "fileExtensions": [
+      "toml"
+    ],
+    "configExcludes": []
+  },
+  "x-overview": "Formats [TOML](https://toml.io) files.\n\n## Install and Setup\n\nIn your project's directory with a dprint.json file, run:\n\n```shellsession\ndprint add toml\n```\n\nThis will update your config file to have an entry for the plugin. Then optionally specify a `\"toml\"` property to add configuration:\n\n```json\n{\n  \"toml\": {\n    // toml config goes here\n  },\n  \"plugins\": [\n    \"npm:@dprint/toml@x.x.x\"\n  ]\n}\n```\n",
   "x-playground": {
     "input": [
       "#inventory service settings",
